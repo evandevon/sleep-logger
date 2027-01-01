@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sleep cam</title>
+<style>
+:root{color-scheme:dark;--bg:#111;--card:#191919;--line:#333;--ink:#efefef;--dim:#a6a6a6;--act:#338ced;
+--back:#338ced;--left:#e76624;--right:#00a888;--front:#d28e05;--unknown:#555}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1{font-size:30px;line-height:1.1;margin:8px 0 16px}h2{font-size:20px;margin:0 0 8px}
+p{margin:6px 0}.dim{color:var(--dim);font-size:14px}
+section{background:var(--card);border-radius:14px;padding:16px;margin:0 0 14px}
+button,select,input{font:inherit;color:inherit;background:#262626;border:1px solid #444;border-radius:10px;min-height:44px;padding:8px 14px}
+button{cursor:pointer}button.go{background:#2370cd;border-color:#2370cd;color:#fff;font-weight:600}
+button:disabled{opacity:.45}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+label{display:grid;gap:4px;font-size:14px;color:var(--dim);flex:1 1 130px}label select,label input{color:var(--ink);width:100%}
+.view{position:relative;background:#000;border-radius:10px;overflow:hidden}
+.view canvas,.view img{display:block;width:100%}
+.view video{display:none}
+[hidden]{display:none!important}
+#dark{position:fixed;inset:0;background:#000;z-index:9;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;text-align:center;touch-action:manipulation;user-select:none;padding:20px}
+#dark .lit{opacity:0;pointer-events:none}#dark.on .lit{opacity:1;pointer-events:auto}
+#dark b{font-size:52px;font-weight:300;color:#a33}#dark p{color:#a33;white-space:pre-line}#dark button{background:#000;color:#c55;border-color:#722}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:12px;margin:12px 0}
+.tiles b{display:block;font-size:26px;line-height:1.2;font-weight:600}.tiles span{font-size:13px;color:var(--dim)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:8px 4px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:400}
+th:first-child,td:first-child{text-align:left}
+i.k{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+#chart{width:100%;display:block;touch-action:pan-y}
+input[type=range]{width:100%;padding:0;accent-color:var(--act);background:none;border:0}
+.night{display:flex;gap:8px;align-items:center;margin:8px 0}.night button:first-child{flex:1;text-align:left}
+progress{width:100%;accent-color:var(--act)}
+.msg{white-space:pre-line}
+</style>
+</head>
+<body>
+<main>
+<div id="home">
+<h1>Sleep cam</h1>
+<section>
+  <h2>1. Camera</h2>
+  <p class="dim" id="camMsg">Plug in the USB camera first, then turn it on here.</p>
+  <div class="row"><button id="camOn" class="go">Turn on camera</button><label id="camPick" hidden>Camera<select id="cam"></select></label></div>
+  <div class="view"><video id="vid" playsinline muted></video><canvas id="live" width="640" height="480" hidden></canvas></div>
+  <div id="poseBox" hidden>
+    <p><strong id="poseNow">Loading position tracking…</strong></p>
+    <div class="row"><button id="zero">I'll lie on my back: set zero in 15 s</button><button id="unzero" hidden>Clear zero</button></div>
+    <p class="dim">Setting zero corrects for a camera that isn't directly above you. Then roll to each side and check the label is right.</p>
+  </div>
+</section>
+<section>
+  <h2>2. O2 ring <span class="dim">(optional)</span></h2>
+  <div class="row"><button id="ring">Connect ring live</button><span id="ringMsg" class="dim">Wellue O2Ring and O2Ring S. Close ViHealth first, as the ring only talks to one app at a time.</span></div>
+</section>
+<section>
+  <h2>3. Record</h2>
+  <div class="row">
+    <label>One picture every<select id="every"><option value="2">2 seconds</option><option value="5" selected>5 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option></select></label>
+    <label>Picture width<select id="width"><option value="320">320 px</option><option value="480" selected>480 px</option><option value="640">640 px</option></select></label>
+  </div>
+  <button id="start" class="go" disabled>Start the night</button>
+  <p class="dim" id="space"></p>
+  <p class="dim">The screen goes black but the phone must stay unlocked with this page open. Turn brightness right down and keep the phone charging.</p>
+</section>
+<section>
+  <h2>Nights on this phone</h2>
+  <div id="nights"></div>
+  <button id="sample">Add a made-up sample night</button>
+  <p class="dim">Nothing is uploaded. Recordings live in this browser, so export any you want to keep.</p>
+</section>
+</div>
+
+<div id="review" hidden>
+<div class="row"><button id="backBtn">Back</button></div>
+<h1 id="rTitle"></h1>
+<section>
+  <div class="view"><canvas id="shot"></canvas></div>
+  <input type="range" id="scrub" min="0" value="0" aria-label="Time through the night">
+  <div class="row" id="dropNav"><button id="prevDrop">Previous drop</button><button id="nextDrop">Next drop</button><span class="dim" id="dropMsg"></span></div>
+  <div class="row"><label>Position wrong here? Fix this stretch<select id="fix"></select></label></div>
+  <svg id="chart" role="img" aria-label="Position, movement and oxygen through the night"></svg>
+  <div class="tiles" id="tiles"></div>
+  <div id="byPos"></div>
+  <p class="dim">A rough guide, not a diagnosis. "Drops" are falls of 3 points or more below the previous two minutes, lasting 10 seconds or longer. That isn't an AHI.</p>
+</section>
+<section>
+  <h2>Ring data</h2>
+  <p class="dim" id="o2Msg"></p>
+  <div class="row"><button id="o2Btn">Add ring CSV</button><input type="file" id="o2File" accept=".csv,.txt,text/csv,text/plain" hidden>
+  <label>Shift ring time by (seconds)<input type="number" id="shift" value="0" step="1"></label></div>
+</section>
+<section>
+  <h2>Export</h2>
+  <div class="row"><label>Video speed<select id="fps"><option value="12">12 pictures a second</option><option value="24" selected>24 pictures a second</option><option value="30">30 pictures a second</option></select></label></div>
+  <div class="row"><button id="mkVid" class="go">Make time-lapse</button><button id="mkCsv">Save CSV</button></div>
+  <progress id="prog" max="1" value="0" hidden></progress><p class="msg dim" id="expMsg"></p>
+</section>
+</div>
+</main>
+<div id="dark" hidden><div class="lit"><b id="dClock"></b><p id="dMsg"></p><button id="stop">Hold to stop</button></div></div>
+
+<script type="module">
+const $=i=>document.getElementById(i), MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0',
+MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+MUX='https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm';
+const POS=['back','left','right','front','unknown'], NAME={back:'On back',left:'Left side',right:'Right side',front:'Face down',unknown:'Not sure'};
+const COL={back:'#338ced',left:'#e76624',right:'#00a888',front:'#d28e05',unknown:'#555'};
+const pad=n=>String(n).padStart(2,'0');
+const clock=(t,s=true)=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())+(s?':'+pad(d.getSeconds()):'')};
+const stamp=t=>{const d=new Date(t);return`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
+/* ---------- storage ---------- */
+const dbp=new Promise((ok,no)=>{const r=indexedDB.open('sleepcam',1);
+  r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('nights',{keyPath:'id'});d.createObjectStore('rows',{keyPath:['sid','n']});d.createObjectStore('frames');d.createObjectStore('o2')};
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const tx=async(stores,mode,fn)=>{const d=await dbp;return new Promise((ok,no)=>{const t=d.transaction(stores,mode);const q=fn(t);t.oncomplete=()=>ok(q?.result);t.onerror=t.onabort=()=>no(t.error)})};
+const get=(s,k)=>tx([s],'readonly',t=>t.objectStore(s).get(k));
+const put=(s,v,k)=>tx([s],'readwrite',t=>t.objectStore(s).put(v,k));
+const span=id=>IDBKeyRange.bound([id,0],[id,Infinity]);
+
+/* ---------- position from pose ----------
+   Works in camera space, so it doesn't matter which way up the bed is in the picture.
+   yaw 0 = facing the camera, + = turned to the sleeper's own left, - = right, ±180 = facing away. */
+const sub=(a,b)=>[a.x-b.x,a.y-b.y,a.z-b.z], mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2}), dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const deg=r=>r*180/Math.PI, wrap=a=>((a+180)%360+360)%360-180;
+function yaws(w,vis){
+  const ear=mid(w[7],w[8]),sh=mid(w[11],w[12]),up=sub(ear,sh);
+  const l=[-up[1],up[0],0],n=Math.hypot(l[0],l[1]);           // sleeper's left when facing the camera
+  if(n<.03)return{head:null,body:null,conf:0};
+  l[0]/=n;l[1]/=n;
+  const f=sub(w[0],ear),s=sub(w[11],w[12]);
+  const hc=Math.min(vis[0],Math.max(vis[7],vis[8])), bc=Math.max(vis[11],vis[12]);
+  return{head:hc>.5?deg(Math.atan2(dot(f,l),-f[2])):null,body:bc>.5?deg(Math.atan2(s[2],dot(s,l))):null,conf:hc};
+}
+const classify=y=>y==null?'unknown':Math.abs(y)<40?'back':Math.abs(y)>140?'front':y>0?'left':'right';
+let pose=null,poseErr='',zero=null;
+try{zero=JSON.parse(localStorage.getItem('sleepcam-zero'))}catch{}
+async function loadPose(){
+  if(pose)return;
+  try{
+    const v=await import(MP+'/vision_bundle.mjs'),fs=await v.FilesetResolver.forVisionTasks(MP+'/wasm');
+    pose=await v.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL,delegate:'CPU'},runningMode:'IMAGE',numPoses:1,minPoseDetectionConfidence:.3,minPosePresenceConfidence:.3});
+  }catch(e){poseErr='Position tracking could not load ('+(e?.message||e)+'). Pictures and movement still record.';console.error(e)}
+}
+function readPose(canvas){
+  const none={head:null,body:null,conf:0,hp:'unknown',bp:'unknown'};
+  if(!pose)return none;
+  try{const r=pose.detect(canvas),w=r.worldLandmarks?.[0],p=r.landmarks?.[0];if(!w)return none;
+    const y=yaws(w,p.map(k=>k.visibility??1)),raw={h:y.head,b:y.body};
+    const h=y.head==null?null:wrap(y.head-(zero?.h||0)),b=y.body==null?null:wrap(y.body-(zero?.b||0));
+    return{head:h,body:b,conf:y.conf,hp:classify(h),bp:classify(b),raw,pts:p};
+  }catch(e){console.error(e);return none}
+}
+
+/* ---------- camera ---------- */
+const vid=$('vid'),live=$('live'),lc=live.getContext('2d',{willReadFrequently:true});
+const tiny=new OffscreenCanvas(64,48),tc=tiny.getContext('2d',{willReadFrequently:true});
+let stream=null,prev=null,moves=[],rec=null,loop=0,lastFrame=0,lastTime=-1;
+async function openCam(id){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{deviceId:id?{exact:id}:undefined,width:{ideal:640},height:{ideal:480},frameRate:{ideal:10}}});
+  vid.srcObject=stream;await vid.play();prev=null;
+  live.width=vid.videoWidth||640;live.height=vid.videoHeight||480;
+}
+async function listCams(){
+  const c=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind=='videoinput'),cur=stream?.getVideoTracks()[0]?.getSettings().deviceId;
+  $('cam').replaceChildren(...c.map((d,i)=>new Option(d.label||'Camera '+(i+1),d.deviceId,false,d.deviceId==cur)));
+  const ext=c.filter(d=>!/facing (front|back)/i.test(d.label)),phone=/Android/i.test(navigator.userAgent);
+  $('camMsg').textContent=!phone?c.length+' camera(s) found. Pick the infrared one below.':ext.length?'USB camera found: '+ext[0].label:'Only the phone\'s own cameras are showing. Try replugging the USB camera. If it never appears, this phone doesn\'t pass USB cameras to Chrome. Test the camera in a USB camera app from the Play Store: if it works there, a sideloaded app can use it too. This page also runs on a laptop.';
+  return phone?ext[0]:null;
+}
+$('camOn').onclick=async()=>{
+  $('camOn').disabled=true;
+  try{
+    if(!navigator.mediaDevices)throw Error('this page must be opened from an https address');
+    await openCam();const usb=await listCams();
+    if(usb&&usb.deviceId!=stream.getVideoTracks()[0].getSettings().deviceId){await openCam(usb.deviceId);$('cam').value=usb.deviceId}
+    $('camPick').hidden=live.hidden=$('poseBox').hidden=false;$('camOn').hidden=true;$('start').disabled=false;
+    clearInterval(loop);loop=setInterval(tick,500);
+    showSpace();await loadPose();if(poseErr)$('poseNow').textContent=poseErr;
+  }catch(e){$('camMsg').textContent='Camera did not start: '+e.message;$('camOn').disabled=false}
+};
+$('cam').onchange=()=>openCam($('cam').value).catch(e=>$('camMsg').textContent='That camera did not start: '+e.message);
+navigator.mediaDevices?.addEventListener?.('devicechange',()=>{if(stream&&!rec)listCams()});
+
+/* Movement: % of the picture that changed in the last half second, ignoring overall brightness shifts */
+function movement(){
+  tc.drawImage(vid,0,0,64,48);const d=tc.getImageData(0,0,64,48).data,g=new Float32Array(3072);let m=0;
+  for(let i=0;i<3072;i++){g[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;m+=g[i]}
+  m/=3072;for(let i=0;i<3072;i++)g[i]-=m;
+  let c=0;if(prev)for(let i=0;i<3072;i++)if(Math.abs(g[i]-prev[i])>14)c++;
+  const had=prev;prev=g;return had?c/30.72:0;
+}
+let beat=0,zeroing=null,reopening=false;
+function camOk(){const ok=stream?.getVideoTracks()[0]?.readyState=='live'&&vid.readyState>=2&&!stream.getVideoTracks()[0].muted;
+  if(ok&&vid.currentTime!=lastTime){lastTime=vid.currentTime;lastFrame=Date.now()}
+  return ok&&Date.now()-lastFrame<8000}
+function tick(){
+  const ok=camOk();if(ok)moves.push(movement());beat++;
+  if(rec){if(Date.now()>=rec.next)capture(ok);if(!ok&&beat%40==0)reopen();return}
+  if(!ok||beat%2||!$('review').hidden)return;
+  moves=moves.slice(-4);lc.drawImage(vid,0,0,live.width,live.height);
+  if(!pose)return;
+  const p=readPose(live);
+  if(p.pts){lc.fillStyle='#ffdf5d';for(const i of[0,7,8,11,12]){const k=p.pts[i];if((k.visibility??1)>.5){lc.beginPath();lc.arc(k.x*live.width,k.y*live.height,6,0,7);lc.fill()}}}
+  if(zeroing){const left=Math.ceil((zeroing.at-Date.now())/1000);
+    if(left>0)$('poseNow').textContent='Lie on your back, face up. Measuring in '+left;
+    else if(left>-6){if(p.raw?.h!=null)zeroing.h.push(p.raw.h);if(p.raw?.b!=null)zeroing.b.push(p.raw.b);$('poseNow').textContent='Measuring. Stay still.'}
+    else{const med=a=>a.length?a.sort((x,y)=>x-y)[a.length>>1]:0,got=zeroing.h.length>1;
+      if(got){zero={h:med(zeroing.h),b:med(zeroing.b)};try{localStorage.setItem('sleepcam-zero',JSON.stringify(zero))}catch{}}
+      zeroing=got?null:(alertZero(),null);$('unzero').hidden=!zero}
+    return}
+  if(Date.now()<holdMsg)return;
+  $('poseNow').textContent=p.pts?`Head: ${NAME[p.hp]}${p.head==null?'':` (${Math.round(p.head)}°)`}. Body: ${NAME[p.bp]}`:'No person found in the picture';
+}
+let holdMsg=0;const alertZero=()=>{$('poseNow').textContent='Could not see your face clearly, so zero was not set. Try moving the camera.';holdMsg=Date.now()+8000};
+$('zero').onclick=()=>zeroing={at:Date.now()+15000,h:[],b:[]};
+$('unzero').hidden=!zero;$('unzero').onclick=()=>{zero=null;try{localStorage.removeItem('sleepcam-zero')}catch{}$('unzero').hidden=true};
+async function reopen(){if(reopening)return;reopening=true;try{await openCam(rec.camId)}catch(e){console.warn('camera retry',e)}reopening=false}
+
+/* ---------- ring (Wellue / Viatom) ---------- */
+const SVC='14839ac4-7d7e-415c-9a42-167340cf2339',RX='0734594a-a8e7-4b1a-a6b1-cd5243059a57',TX='8b00ace7-eb0b-49b0-bbe9-9aee0a26e1a3';
+let ring=null,ringBuf=[],o2Now=null,o2Queue=[];
+function crc8(b){let c=0;for(const x of b){c^=x;for(let i=0;i<8;i++)c=c&128?(c<<1^7)&255:c<<1&255}return c}
+const ASK=new Uint8Array([0xAA,0x17,0xE8,0,0,0,0]);const ASKC=new Uint8Array([...ASK,crc8(ASK)]);
+function ringBytes(chunk){   // returns a reading once a whole, valid packet has arrived
+  if(chunk[0]==0x55&&(!ringBuf.length||ringBuf.length>200))ringBuf=[];
+  ringBuf.push(...chunk);
+  if(ringBuf[0]!=0x55){ringBuf=[];return null}
+  if(ringBuf.length<8)return null;
+  const want=(ringBuf[5]|ringBuf[6]<<8)+8;if(ringBuf.length<want)return null;
+  const p=ringBuf.slice(0,want);ringBuf=[];
+  if(crc8(p.slice(0,-1))!=p[want-1]||want<20)return null;
+  const d=p.slice(7),worn=d[0]>=40&&d[0]<=100; // the O2Ring's contact bit is unreliable, so go by the reading
+  return{s:worn?d[0]:null,h:worn&&d[1]&&d[1]<255?d[1]:null,m:d[9],batt:d[7]};
+}
+function gotReading(r){
+  o2Now={t:Date.now(),...r};if(rec)o2Queue.push([o2Now.t,r.s,r.h,r.m]);
+  $('ringMsg').textContent=r.s?`Connected. SpO2 ${r.s}%, pulse ${r.h??'–'}, ring battery ${r.batt}%`:`Connected, waiting for a reading. Is the ring on your finger? Ring battery ${r.batt}%`;
+}
+/* O2Ring S: different service and packets from the first O2Ring.
+   Protocol facts from github.com/nglessner/o2ring-s-protocol (MIT) and khromov/wellue-o2ring-web-ui. */
+const S_ID=n=>`e8fb000${n}-a14b-98f9-831b-4e2941d01248`;
+const SALT=[0xc2,0xa7,0xcf,0x50,0xda,0xfe,0xd8,0x85,0xa8,0xf8,0xf7,0xea,0xc4,0x43,0x35,0xf3];
+const salted=d=>Uint8Array.from(d,(x,i)=>x^SALT[i%16]);
+const sFrame=(cmd,body=[],seq=0)=>{const f=[0xA5,cmd,~cmd&255,0,seq,body.length&255,body.length>>8,...body];return new Uint8Array([...f,crc8(f)])};
+function sHello(sec){const t=[];for(let i=0;i<8;i++)t.push(SALT[i*2]);t.push(48,48,48,48);for(let i=0;i<4;i++)t.push(Math.floor(sec/2**(8*i))&255);return salted(t)}
+function sReading(d){if(d.length<14)return null;const h=d[8]|d[9]<<8,ok=d[6]>=40&&d[6]<=100;
+  return{s:ok?d[6]:null,h:ok&&h>19&&h<255?h:null,m:d[4]==2&&d[5]==1&&d[11]!=255?d[11]:null,batt:d[13]}}
+async function linkS(svc,g){
+  const w=await svc.getCharacteristic(S_ID(2)),rx=await svc.getCharacteristic(S_ID(3));
+  let buf=[],wait=null,seq=0,key=null,ecb=null;
+  rx.oncharacteristicvaluechanged=e=>{const v=e.target.value;buf.push(...new Uint8Array(v.buffer,v.byteOffset,v.byteLength));
+    for(;;){while(buf.length&&!(buf[0]==0xA5&&(buf.length<3||(buf[1]^buf[2])==255)))buf.shift();
+      if(buf.length<8)return;const n=8+(buf[5]|buf[6]<<8);if(n>5000){buf.shift();continue}if(buf.length<n)return;
+      if(crc8(buf.slice(0,n-1))!=buf[n-1]){buf.shift();continue}
+      const f=buf.splice(0,n);if(wait?.cmd==f[1])wait.ok({flag:f[3],body:Uint8Array.from(f.slice(7,-1))})}};
+  await rx.startNotifications();
+  const ask=(cmd,body=[],ms=2500)=>new Promise((ok,no)=>{
+    if(key&&body.length)body=[...ecb(key).encrypt(Uint8Array.from(body))];
+    const t=setTimeout(()=>{wait=null;buf=[];no(Error('ring did not answer'))},ms);
+    wait={cmd,ok:r=>{clearTimeout(t);wait=null;if(r.flag!=1)return no(Error('ring refused the request'));
+      try{ok(key&&r.body.length&&r.body.length%16==0?ecb(key).decrypt(r.body):r.body)}catch(e){no(e)}}};
+    const f=sFrame(cmd,body,seq=seq%254+1);
+    (async()=>{for(let i=0;i<f.length;i+=20){const c=f.slice(i,i+20);await(w.properties.writeWithoutResponse?w.writeValueWithoutResponse(c):w.writeValueWithResponse(c))}})().catch(e=>{clearTimeout(t);wait=null;no(e)})});
+  // Some rings reply to the greeting with a session key and encrypt from then on. Others stay silent.
+  const hi=await ask(0xFF,[...sHello(Date.now()/1000)],1200).catch(()=>null);
+  if(hi?.length>=20){const k=salted(hi);if(k[0]==1&&k[1]==16){ecb=(await import('https://cdn.jsdelivr.net/npm/@noble/ciphers@2.2.0/aes.js/+esm')).ecb;key=k.slice(4,20)}}
+  await ask(0x10,[0]).catch(()=>{});   // ask it not to push data by itself
+  let busy=false,miss=0;
+  return async()=>{if(busy)return;busy=true;
+    try{const r=sReading(await ask(0x04));if(r){miss=0;gotReading(r)}}catch(e){console.warn('ring',e);if(++miss>=8)g.disconnect()} // a fresh link clears a stuck ring
+    busy=false};
+}
+async function linkFirst(svc,g){
+  const rx=await svc.getCharacteristic(RX),w=await svc.getCharacteristic(TX);ringBuf=[];let last=Date.now();
+  rx.oncharacteristicvaluechanged=e=>{const v=e.target.value,r=ringBytes(new Uint8Array(v.buffer,v.byteOffset,v.byteLength));if(r){last=Date.now();gotReading(r)}};
+  await rx.startNotifications();
+  return async()=>{if(Date.now()-last>25000)return g.disconnect();
+    try{await(w.properties.write?w.writeValueWithResponse(ASKC):w.writeValueWithoutResponse(ASKC))}catch{ringBuf=[]}};
+}
+async function ringLink(){
+  const g=await ring.gatt.connect();let poll;
+  try{let svc=await g.getPrimaryService(S_ID(1)).catch(()=>null);
+    poll=svc?await linkS(svc,g):await linkFirst(await g.getPrimaryService(SVC),g)}
+  catch(e){g.disconnect();throw e}
+  clearInterval(ring.poll);ring.poll=setInterval(()=>{if(g.connected)poll()},2000);
+}
+$('ring').onclick=async()=>{
+  if(!navigator.bluetooth){$('ringMsg').textContent='This browser can\'t talk to Bluetooth devices. Use Chrome on Android, or add the CSV in the morning.';return}
+  try{
+    ring=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]},{services:[S_ID(1)]},...['O2','S8-AW','T8520','Checkme','SleepU','WearO2','KidsO2','Oxy'].map(namePrefix=>({namePrefix}))],optionalServices:[SVC,S_ID(1)]});
+    if(ring.hooked){await ringLink();return}ring.hooked=true;let trying=false;
+    const again=async()=>{if(trying)return;trying=true;for(let w=3000;!ring.gatt.connected;w=Math.min(w*1.5,60000)){$('ringMsg').textContent='Ring dropped out. Reconnecting…';await new Promise(r=>setTimeout(r,w));try{await ringLink()}catch{}}trying=false};
+    ring.addEventListener('gattserverdisconnected',()=>{clearInterval(ring.poll);again()});
+    $('ringMsg').textContent='Connecting…';trying=true;try{await ringLink()}finally{trying=false}if(!o2Now)$('ringMsg').textContent='Connected. Waiting for the first reading.';
+  }catch(e){$('ringMsg').textContent=e.name=='NotFoundError'?'No ring chosen, or none found.':'Could not read this ring live ('+e.message+'). Add its CSV in the morning instead.'}
+};
+
+/* ---------- recording ---------- */
+let lock=null;const keepAwake=async()=>{try{lock=await navigator.wakeLock?.request('screen')}catch(e){console.warn(e)}};
+document.addEventListener('visibilitychange',()=>{if(!rec)return;if(document.hidden)rec.hidden=true;else keepAwake()});
+async function showSpace(){try{const e=await navigator.storage.estimate(),mb=(e.quota-e.usage)/1e6;$('space').textContent=`About ${mb>2000?(mb/1000).toFixed(0)+' GB':mb.toFixed(0)+' MB'} free. Eight hours at 5 seconds and 480 px needs roughly 100 MB.`}catch{}}
+$('start').onclick=async()=>{
+  navigator.storage?.persist?.();document.documentElement.requestFullscreen?.().catch(()=>{});keepAwake();
+  const w=+$('width').value,every=+$('every').value*1000,ar=(vid.videoHeight||480)/(vid.videoWidth||640),h=Math.round(w*ar/2)*2;
+  const id=Date.now();moves=[];o2Queue=[];
+  const night={id,every,w,h,zero};await put('nights',night);
+  rec={id,n:0,every,next:id,cv:Object.assign(document.createElement('canvas'),{width:w,height:h}),camId:stream.getVideoTracks()[0].getSettings().deviceId,hidden:false,err:''};
+  $('dark').hidden=false;lit();
+};
+async function capture(ok){
+  const r=rec,t=Date.now(),n=r.n++;r.next+=r.every;if(r.next<t)r.next=t+r.every;
+  const mv=moves;moves=[];const o2=o2Queue;o2Queue=[];
+  const row={sid:r.id,n,t,mv:ok&&mv.length?+(mv.reduce((a,b)=>a+b,0)/mv.length).toFixed(2):null,mx:ok&&mv.length?+Math.max(...mv).toFixed(2):null,hp:'unknown',bp:'unknown',hy:null,by:null,cf:0,cam:ok,o2};
+  if(r.hidden){row.gap=true;r.hidden=document.hidden}
+  let blob=null;
+  if(ok){const c=r.cv.getContext('2d');c.drawImage(vid,0,0,r.cv.width,r.cv.height);
+    const p=readPose(r.cv);Object.assign(row,{hp:p.hp,bp:p.bp,hy:p.head==null?null:Math.round(p.head),by:p.body==null?null:Math.round(p.body),cf:+p.conf.toFixed(2)});
+    blob=await new Promise(k=>r.cv.toBlob(k,'image/jpeg',.6))}
+  try{await tx(['rows','frames'],'readwrite',x=>{x.objectStore('rows').put(row);if(blob)x.objectStore('frames').put(blob,[r.id,n])});r.err=''}
+  catch(e){r.err='Could not save: '+(e?.message||'storage full')}
+  r.last=row;if(!$('dark').hidden&&$('dark').classList.contains('on'))status();
+}
+function status(){if(!rec)return;const l=rec.last;$('dClock').textContent=clock(Date.now(),false);
+  $('dMsg').textContent=[`Recording, ${rec.n} pictures`,l&&(l.cam?'Head: '+NAME[l.hp]:'Camera lost, retrying'),ring?(o2Now&&Date.now()-o2Now.t<15000&&o2Now.s?`SpO2 ${o2Now.s}%`:'No ring reading'):'',rec.err,'Tap to wake. Goes black after 8 seconds.'].filter(Boolean).join('\n')}
+let litT;function lit(){status();$('dark').classList.add('on');clearTimeout(litT);litT=setTimeout(()=>$('dark').classList.remove('on'),8000)}
+$('dark').onclick=lit;
+let holdT;$('stop').onpointerdown=()=>{$('stop').textContent='Keep holding…';holdT=setTimeout(stopRec,1200)};
+for(const e of['pointerup','pointerleave','pointercancel'])$('stop').addEventListener(e,()=>{clearTimeout(holdT);$('stop').textContent='Hold to stop'});
+$('stop').oncontextmenu=e=>e.preventDefault();
+async function stopRec(){const id=rec.id;rec=null;$('dark').hidden=true;lock?.release?.();if(document.fullscreenElement)document.exitFullscreen();await listNights();openNight(id)}
+addEventListener('beforeunload',e=>{if(rec)e.preventDefault()});
+
+/* ---------- nights ---------- */
+async function listNights(){
+  const a=(await tx(['nights'],'readonly',t=>t.objectStore('nights').getAll())).reverse();
+  $('nights').replaceChildren(...a.map(n=>{const d=document.createElement('div');d.className='night';
+    const b=document.createElement('button');b.textContent=new Date(n.id).toLocaleString([], {weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})+(n.sample?' (made-up sample)':'');b.onclick=()=>openNight(n.id);
+    const x=document.createElement('button');x.textContent='Delete';x.onclick=async()=>{if(x.textContent=='Delete'){x.textContent='Sure?';setTimeout(()=>x.textContent='Delete',3000);return}
+      await tx(['nights','rows','frames','o2'],'readwrite',t=>{t.objectStore('nights').delete(n.id);t.objectStore('o2').delete(n.id);t.objectStore('rows').delete(span(n.id));t.objectStore('frames').delete(span(n.id))});listNights()};
+    d.append(b,x);return d}));
+  if(!a.length)$('nights').innerHTML='<p class="dim">None yet.</p>';
+}
+
+/* ---------- ring CSV ---------- */
+function splitCsv(text){
+  const first=text.split(/\r?\n/,1)[0],sep=[',',';','\t'].sort((a,b)=>first.split(b).length-first.split(a).length)[0],out=[];
+  let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c=='"'){if(text[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c=='"')q=true;else if(c==sep){row.push(f.trim());f=''}
+    else if(c=='\n'){row.push(f.trim());out.push(row);row=[];f=''}else if(c!='\r')f+=c}
+  if(f||row.length){row.push(f.trim());out.push(row)}return out;
+}
+const MON='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+function parseWhen(s){  // every date it could mean: [time of day, [[y,m,d]...]]
+  const t=s.match(/(\d{1,2}):(\d\d)(?::(\d\d))?(?:\.\d+)?\s*([ap]\.?m)?/i);if(!t)return null;
+  let h=+t[1];if(t[4]){h%=12;if(/p/i.test(t[4]))h+=12}
+  const rest=s.replace(t[0],' '),tod=[h,+t[2],+(t[3]||0)],c=[];let m;
+  if(m=rest.match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))c.push([+m[1],+m[2]-1,+m[3]]);
+  else if(m=rest.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4}|\d\d)/)){const y=+m[3]<100?2000+ +m[3]:+m[3];if(+m[2]<13)c.push([y,+m[2]-1,+m[1]]);if(+m[1]<13)c.push([y,+m[1]-1,+m[2]])}
+  else if(m=rest.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/i)){const k=MON.indexOf(m[1].toLowerCase());if(k>=0)c.push([+m[3],k,+m[2]])}
+  else if(m=rest.match(/(\d{1,2})\s+([a-z]{3})[a-z]*\.?,?\s+(\d{4})/i)){const k=MON.indexOf(m[2].toLowerCase());if(k>=0)c.push([+m[3],k,+m[1]])}
+  return{tod,c};
+}
+function parseO2(text,start,end){
+  const a=splitCsv(text.replace(/^\uFEFF/,'')),isHead=r=>r.some(c=>/time|date/i.test(c))&&r.some(c=>/sp\s*o2|oxygen|\bo2\b/i.test(c));
+  const hi=a.findIndex(isHead);if(hi<0)throw Error('No header row with a time and an oxygen column');
+  const H=a[hi],find=re=>H.findIndex(c=>re.test(c)&&!/remind|alarm|alert|vibrat/i.test(c));
+  const ti=find(/time/i)>=0?find(/time/i):find(/date/i),di=find(/^date$/i),si=find(/sp\s*o2|oxygen|\bo2\b/i),pi=find(/pulse|heart|\bhr\b|\bpr\b/i),mi=find(/motion|movement/i);
+  const num=(r,i,lo,top)=>{if(i<0||!/\d/.test(r[i]||''))return null;const v=parseFloat(r[i]);return v>=lo&&v<=top?v:null};
+  const rows=[];let amb=false;
+  for(const r of a.slice(hi+1)){let s=r[ti]||'';if(di>=0&&di!=ti)s+=' '+r[di];const w=parseWhen(s);if(w)rows.push([w,num(r,si,40,100),num(r,pi,20,250),num(r,mi,0,255)])}
+  if(!rows.length)throw Error('No readable times in the file');
+  const mk=(d,t)=>+new Date(d[0],d[1],d[2],...t),build=k=>{   // k: which reading of an ambiguous date
+    let last=-Infinity,day=0;const s0=new Date(start);
+    return rows.map(([w,...v])=>{let t;
+      if(w.c.length)t=mk(w.c[Math.min(k,w.c.length-1)],w.tod);
+      else{t=mk([s0.getFullYear(),s0.getMonth(),s0.getDate()+day],w.tod);if(last==-Infinity){if(t-start>432e5){day--;t-=864e5}else if(start-t>432e5){day++;t+=864e5}}else if(t<last-432e5){day++;t+=864e5}}
+      last=t;return[t,...v]})};
+  const hit=s=>s.filter(x=>x[0]>=start&&x[0]<=end).length;let A=build(0),B=build(1);
+  if(hit(B)>hit(A))A=B;
+  return{samples:A.sort((x,y)=>x[0]-y[0]),hits:hit(A)};
+}
+
+/* ---------- review ---------- */
+let N=null; // {night, rows, o2, shift, drops}
+async function openNight(id){
+  const night=await get('nights',id),rows=await tx(['rows'],'readonly',t=>t.objectStore('rows').getAll(span(id)));
+  if(!rows.length){$('nights').insertAdjacentHTML('afterbegin','<p>That night has no pictures saved.</p>');return}
+  const file=await get('o2',id);N={night,rows,file,shift:file?.shift||0};
+  $('home').hidden=true;$('review').hidden=false;scrollTo(0,0);
+  $('rTitle').textContent=new Date(id).toLocaleDateString([], {weekday:'long',day:'numeric',month:'long'})+(night.sample?' (made-up sample)':'');
+  $('shift').value=N.shift;$('scrub').max=rows.length-1;$('scrub').value=0;$('expMsg').textContent='';
+  merge();
+}
+$('backBtn').onclick=()=>{$('review').hidden=true;$('home').hidden=false;listNights()};
+function merge(){
+  const{rows,file,night}=N,src=file?file.samples.map(s=>[s[0]+N.shift*1000,...s.slice(1)]):rows.flatMap(r=>r.o2||[]);
+  N.o2=src;let j=0;const half=Math.max(night.every/2,2500);
+  for(const r of rows){while(j<src.length&&src[j][0]<r.t-half)j++;
+    let best=null,min=null;for(let k=j;k<src.length&&src[k][0]<=r.t+half;k++){const s=src[k];if(s[1]==null)continue;if(!best||Math.abs(s[0]-r.t)<Math.abs(best[0]-r.t))best=s;min=min==null?s[1]:Math.min(min,s[1])}
+    r.s=best?.[1]??null;r.smin=min;r.h=best?.[2]??null;r.rm=best?.[3]??null;r.drop=false}
+  N.drops=findDrops(src);
+  for(const d of N.drops){d.row=null;for(const r of rows){if(r.t>=d.a-half&&r.t<=d.b+half){r.drop=true;if(!d.row)d.row=r}}}
+  const hits=rows.filter(r=>r.s!=null).length;
+  $('o2Msg').textContent=!src.length?'No ring data yet. Export a CSV from your ring\'s app and add it here.':`${file?'From '+file.name:'Recorded live'}: covers ${Math.round(hits/rows.length*100)}% of this night.`+(hits?'':` The file runs ${stamp(src[0][0])} ${clock(src[0][0])} to ${clock(src.at(-1)[0])}, which doesn't overlap.`);
+  $('dropNav').hidden=!N.drops.some(d=>d.row);$('dropMsg').textContent='';stats();chart();show();
+}
+function findDrops(o){
+  const s=o.filter(x=>x[1]!=null),out=[];let a=0,sum=0,ev=null;
+  for(let i=0;i<s.length;i++){const[t,v]=s[i];
+    if(ev){const gap=t-s[i-1][0]>30000;if(!gap&&v<=ev.base-3){ev.b=t;ev.low=Math.min(ev.low,v);continue}
+      if(gap||v>=ev.base-2){if(ev.b-ev.a>=10000)out.push(ev);ev=null;a=i;sum=0;const keep=[];for(let k=i-1;k>=0&&t-s[k][0]<120000;k--)keep.push(k);if(keep.length&&!gap){a=keep.at(-1);for(const k of keep)sum+=s[k][1]}}}
+    while(a<i&&t-s[a][0]>120000)sum-=s[a++][1];
+    if(i>a&&t-s[a][0]>20000){const w=s.slice(a,i).map(x=>x[1]).sort((x,y)=>x-y),base=w[Math.floor(w.length*.75)];if(v<=base-3)ev={a:t,b:t,base,low:v}}
+    sum+=v}
+  if(ev&&ev.b-ev.a>=10000)out.push(ev);return out;
+}
+const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null,f1=v=>v==null?'–':v.toFixed(1);
+const dur=m=>{m=Math.round(m);return m>=60?Math.floor(m/60)+' h '+m%60+' min':m+' min'};
+function stats(){
+  const{rows,night,drops}=N,per=night.every/60000,ok=rows.filter(r=>r.s!=null),hrs=ok.length*per/60;
+  const t=[[dur((rows.at(-1).t-rows[0].t)/60000),'recorded']];let turns=0,last=null;
+  rows.forEach((r,i)=>{if(r.hp!='unknown'&&r.hp!=last&&rows[i+1]?.hp==r.hp){if(last)turns++;last=r.hp}}); // one-picture flickers don't count
+  t.push([turns,'head position changes']);
+  if(ok.length)t.push([f1(mean(ok.map(r=>r.s)))+'%','average SpO2'],[Math.min(...ok.map(r=>r.smin))+'%','lowest SpO2'],[(ok.filter(r=>r.s<90).length/ok.length*100).toFixed(1)+'%','of time under 90%'],[hrs>.2?f1(drops.length/hrs):'–','drops an hour']);
+  $('tiles').innerHTML=t.map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('');
+  const body=POS.map(p=>{const q=rows.filter(r=>r.hp==p);if(!q.length)return'';const o=q.filter(r=>r.s!=null),h=o.length*per/60,d=drops.filter(x=>x.row?.hp==p).length;
+    return`<tr><td><i class="k" style="background:${COL[p]}"></i>${NAME[p]}</td><td>${dur(q.length*per)}</td><td>${f1(mean(o.map(r=>r.s)))}</td><td>${o.length?Math.min(...o.map(r=>r.smin)):'–'}</td><td>${h>=.25?f1(d/h):'–'}</td></tr>`}).join('');
+  $('byPos').innerHTML=`<table><thead><tr><th>Head position</th><th>Time</th><th>Avg SpO2</th><th>Lowest</th><th>Drops/h</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+let X=null;
+function chart(){
+  if(!N)return;const svg=$('chart'),W=svg.clientWidth||340,{rows,o2}=N,t0=rows[0].t,t1=Math.max(rows.at(-1).t,t0+1),L=34,R=6,x=t=>L+(t-t0)/(t1-t0)*(W-L-R);X={x,t0,t1,L,R,W};
+  let s='';const txt=(x,y,c,a='start')=>`<text x="${x}" y="${y}" fill="#a6a6a6" font-size="12" text-anchor="${a}">${c}</text>`;
+  s+=txt(0,12,'Head position');let i=0;
+  while(i<rows.length){let k=i;while(k+1<rows.length&&rows[k+1].hp==rows[i].hp)k++;const a=x(rows[i].t),b=x(rows[Math.min(k+1,rows.length-1)].t);s+=`<rect x="${a}" y="20" width="${Math.max(b-a,.6)}" height="22" fill="${COL[rows[i].hp]}"/>`;i=k+1}
+  const bins=Math.floor((W-L-R)/3),bw=(t1-t0)/bins,mv=Array(bins).fill(0);for(const r of rows){const b=Math.min(bins-1,Math.floor((r.t-t0)/bw));mv[b]=Math.max(mv[b],r.mx||0)}
+  const top=Math.max(5,...mv);s+=txt(0,64,'Movement (peak '+Math.round(top)+'% of picture)');
+  mv.forEach((v,b)=>{const h=v/top*44;if(h>.5)s+=`<rect x="${L+b*3}" y="${116-h}" width="2" height="${h}" fill="#9c9c9c"/>`});s+=`<line x1="${L}" x2="${W-R}" y1="116.5" y2="116.5" stroke="#383838"/>`;
+  let H=136;
+  const v=o2.filter(p=>p[1]!=null&&p[0]>=t0&&p[0]<=t1);
+  if(v.length){s+=txt(0,138,'SpO2 (%)');const lo=Math.min(88,Math.min(...v.map(p=>p[1]))-1),y=q=>250-(q-lo)/(100-lo)*96;
+    for(const g of[100,90,80,70].filter(g=>g>=lo))s+=`<line x1="${L}" x2="${W-R}" y1="${y(g)}" y2="${y(g)}" stroke="#383838"/>`+txt(L-6,y(g)+4,g,'end');
+    const n=Math.floor(W-L-R),m=Array(n).fill(null);for(const p of v){const b=Math.min(n-1,Math.floor((p[0]-t0)/(t1-t0)*n));m[b]=m[b]==null?p[1]:Math.min(m[b],p[1])}
+    let d='',on=false,miss=0;m.forEach((q,b)=>{if(q==null){if(++miss>4)on=false;return}miss=0;d+=(on?'L':'M')+(L+b)+' '+y(q).toFixed(1);on=true});
+    s+=`<path d="${d}" fill="none" stroke="#efefef" stroke-width="1.5"/>`;H=268}
+  const step=[9e5,18e5,36e5,72e5].find(q=>(t1-t0)/q<=W/70)||144e5,z=new Date(t0);z.setMinutes(0,0,0);
+  for(let t=+z;t<=t1;t+=step)if(t>=t0&&x(t)>L+8&&x(t)<W-20)s+=txt(x(t),H,clock(t,false),'middle');
+  s+=`<line id="cur" y1="18" y2="${H-14}" stroke="#ffdf5d" stroke-width="2"/>`;
+  svg.setAttribute('height',H+6);svg.setAttribute('viewBox',`0 0 ${W} ${H+6}`);svg.innerHTML=s;cursor();
+}
+const cursor=()=>{const c=document.getElementById('cur');if(c&&X){const q=X.x(N.rows[+$('scrub').value].t);c.setAttribute('x1',q);c.setAttribute('x2',q)}};
+const pick=e=>{if(e.type=='pointermove'&&e.pointerType!='mouse'&&!e.buttons)return;const b=$('chart').getBoundingClientRect(),t=X.t0+(e.clientX-b.left-X.L)/(X.W-X.L-X.R)*(X.t1-X.t0);
+  let lo=0,hi=N.rows.length-1;while(lo<hi){const m=lo+hi>>1;N.rows[m].t<t?lo=m+1:hi=m}$('scrub').value=lo;cursor();show()};
+$('chart').onpointerdown=pick;$('chart').onpointermove=pick;
+$('scrub').oninput=()=>{cursor();show()};
+new ResizeObserver(()=>{if(!$('review').hidden)chart()}).observe($('scrub'));
+
+/* One overlaid picture: used on screen and in the video */
+const strip=84;
+function paint(c,W,Hp,img,i){
+  const r=N.rows[i],k=W/480,px=n=>n*k,S=Math.round(strip*k);c.fillStyle='#000';c.fillRect(0,0,W,Hp+S);
+  if(img)c.drawImage(img,0,0,W,Hp);else{c.fillStyle='#888';c.font=px(18)+'px system-ui,sans-serif';c.textAlign='center';c.fillText('No picture',W/2,Hp/2)}
+  const tag=(s,x,al)=>{c.font='600 '+px(17)+'px system-ui,sans-serif';const w=c.measureText(s).width+px(16),l=al?x-w:x;c.fillStyle='rgba(0,0,0,.65)';c.fillRect(l,px(8),w,px(27));c.fillStyle='#fff';c.textAlign='left';c.fillText(s,l+px(8),px(27))};
+  tag(clock(r.t),px(8));tag(NAME[r.hp],W-px(8),1);c.fillStyle=COL[r.hp];c.fillRect(0,Hp,W,px(4));
+  c.textAlign='left';const y=Hp+px(34);
+  c.fillStyle=r.drop?'#ffb199':'#fff';c.font='600 '+px(28)+'px system-ui,sans-serif';c.fillText(r.s==null?'–':r.s+'%',px(10),y+px(4));
+  c.fillStyle='#aaa';c.font=px(13)+'px system-ui,sans-serif';c.fillText(r.drop?'SpO2, drop':'SpO2',px(10),y+px(24));
+  c.fillStyle='#fff';c.font='600 '+px(20)+'px system-ui,sans-serif';c.fillText(r.h??'–',px(96),y+px(4));
+  c.fillStyle='#aaa';c.font=px(13)+'px system-ui,sans-serif';c.fillText('pulse',px(96),y+px(24));
+  // last ten minutes: movement bars, oxygen line
+  const x0=px(160),x1=W-px(10),a=r.t-6e5,X=t=>x0+(t-a)/6e5*(x1-x0),b=Hp+S-px(8),h=S-px(20);
+  c.strokeStyle='#444';c.lineWidth=1;c.beginPath();c.moveTo(x0,b);c.lineTo(x1,b);c.stroke();
+  let j=i;c.fillStyle='#666';for(;j>=0&&N.rows[j].t>a;j--){const m=Math.min(1,(N.rows[j].mx||0)/25)*h*.5;c.fillRect(X(N.rows[j].t)-px(1),b-m,px(2),m)}
+  c.strokeStyle='#fff';c.lineWidth=px(1.5);c.beginPath();let pen=false;
+  for(j=Math.max(j,0);j<=i;j++){const q=N.rows[j];if(q.t<a||q.s==null){pen=false;continue}const yy=b-(Math.max(80,q.s)-80)/20*h;pen?c.lineTo(X(q.t),yy):c.moveTo(X(q.t),yy);pen=true}c.stroke();
+  if(N.night.sample){c.fillStyle='#ffdf5d';c.font=px(13)+'px system-ui,sans-serif';c.fillText('Made-up sample',px(10),Hp-px(10))}
+}
+const size=W=>{const{w,h}=N.night,H=Math.round(W*h/w/2)*2,S=Math.round(strip*W/480);return[W,H,H+S+(H+S)%2]};
+const go=i=>{$('scrub').value=i;cursor();show()};
+function hop(dir){const t=N.rows[+$('scrub').value].t,l=N.drops.filter(d=>d.row),d=dir>0?l.find(d=>d.row.t>t):l.findLast(d=>d.row.t<t);
+  if(!d){$('dropMsg').textContent=dir>0?'No later drops':'No earlier drops';return}
+  go(N.rows.indexOf(d.row));$('dropMsg').textContent=`${l.indexOf(d)+1} of ${l.length}: ${Math.round(d.base)}% to ${d.low}%, ${Math.round((d.b-d.a)/1000)} s`}
+$('prevDrop').onclick=()=>hop(-1);$('nextDrop').onclick=()=>hop(1);
+$('fix').replaceChildren(...POS.map(p=>new Option(NAME[p],p)));
+$('fix').onchange=async()=>{const R=N.rows,i=+$('scrub').value,was=R[i].hp,to=$('fix').value;let a=i,b=i;while(a&&R[a-1].hp==was)a--;while(b<R.length-1&&R[b+1].hp==was)b++;
+  for(let k=a;k<=b;k++){R[k].hp=to;R[k].man=true}
+  await tx(['rows'],'readwrite',t=>{for(let k=a;k<=b;k++)t.objectStore('rows').put(R[k])});stats();chart();show()};
+let showing=0;
+async function show(){const my=++showing,i=+$('scrub').value;$('fix').value=N.rows[i].hp;const b=await get('frames',[N.night.id,N.rows[i].n]),img=b?await createImageBitmap(b):null;if(my!=showing)return;
+  const[W,H,T]=size(Math.max(480,N.night.w)),c=$('shot');if(c.width!=W||c.height!=T){c.width=W;c.height=T}paint(c.getContext('2d'),W,H,img,i);img?.close()}
+
+$('o2Btn').onclick=()=>$('o2File').click();
+$('o2File').onchange=async()=>{const f=$('o2File').files[0];$('o2File').value='';if(!f)return;
+  try{const r=parseO2(await f.text(),N.rows[0].t,N.rows.at(-1).t);N.file={name:f.name,samples:r.samples,shift:N.shift};await put('o2',N.file,N.night.id);merge()}
+  catch(e){$('o2Msg').textContent='Could not read that file: '+e.message+'.'}};
+$('shift').onchange=async()=>{N.shift=+$('shift').value||0;if(N.file){N.file.shift=N.shift;await put('o2',N.file,N.night.id)}merge()};
+
+/* ---------- export ---------- */
+function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+const fname=x=>`sleep_${stamp(N.night.id)}_${clock(N.night.id,false).replace(':','')}.${x}`;
+function csv(){
+  const q=v=>v==null?'':v,out=['local_time,elapsed_s,video_frame,head_position,body_position,head_angle_deg,body_angle_deg,position_confidence,position_corrected,movement_avg_pct,movement_peak_pct,spo2,spo2_min,pulse,ring_motion,in_spo2_drop,camera_ok,page_was_hidden'];
+  N.rows.forEach((r,i)=>out.push([stamp(r.t)+' '+clock(r.t),Math.round((r.t-N.rows[0].t)/1000),i,r.hp,r.bp,q(r.hy),q(r.by),r.cf,r.man?1:0,q(r.mv),q(r.mx),q(r.s),q(r.smin),q(r.h),q(r.rm),r.drop?1:0,r.cam?1:0,r.gap?1:0].join(',')));
+  return out.join('\r\n')}
+$('mkCsv').onclick=()=>{save(new Blob([csv()],{type:'text/csv'}),fname('csv'));$('expMsg').textContent='CSV saved to your downloads.'};
+$('mkVid').onclick=async()=>{
+  const btn=$('mkVid');btn.disabled=$('backBtn').disabled=true;$('prog').hidden=false;$('expMsg').textContent='Making the video. Keep this page open.';keepAwake();
+  try{
+    if(!window.VideoEncoder)throw Error('this browser can\'t make videos, try Chrome');
+    const fps=+$('fps').value,[W,H,T]=size(480),total=N.rows.length,cv=new OffscreenCanvas(W,T),c=cv.getContext('2d');
+    const base={width:W,height:T,bitrate:9e5,framerate:fps};let cfg,kind;
+    for(const[codec,k]of[['avc1.42001f','avc'],['avc1.4d001f','avc'],['vp09.00.30.08','vp9']]){const s=await VideoEncoder.isConfigSupported({...base,codec}).catch(()=>null);if(s?.supported){cfg={...base,codec};kind=k;break}}
+    if(!cfg)throw Error('no video encoder on this device');
+    const{Muxer,ArrayBufferTarget}=await import(MUX),target=new ArrayBufferTarget(),mux=new Muxer({target,video:{codec:kind,width:W,height:T,frameRate:fps},fastStart:'in-memory'});
+    let fail=null;const enc=new VideoEncoder({output:(a,m)=>mux.addVideoChunk(a,m),error:e=>fail=e});enc.configure(cfg);
+    for(let i=0;i<total;i++){if(fail)throw fail;
+      const b=await get('frames',[N.night.id,N.rows[i].n]),img=b?await createImageBitmap(b):null;paint(c,W,H,img,i);img?.close();
+      const f=new VideoFrame(cv,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});enc.encode(f,{keyFrame:i%(fps*4)==0});f.close();
+      while(enc.encodeQueueSize>8)await new Promise(r=>setTimeout(r,4));
+      if(i%10==0)$('prog').value=i/total}
+    await enc.flush();if(fail)throw fail;mux.finalize();enc.close();
+    const blob=new Blob([target.buffer],{type:'video/mp4'});save(blob,fname('mp4'));
+    $('expMsg').textContent=`Video saved to your downloads: ${Math.round(total/fps)} seconds, ${(blob.size/1e6).toFixed(1)} MB.`;
+  }catch(e){console.error(e);$('expMsg').textContent='Video failed: '+(e.message||e)+'. The CSV still works.'}
+  $('prog').hidden=true;btn.disabled=$('backBtn').disabled=false;if(!rec)lock?.release?.();
+};
+
+/* ---------- made-up sample night ---------- */
+$('sample').onclick=async()=>{
+  $('sample').disabled=true;const d=new Date();d.setDate(d.getDate()-1);d.setHours(22,30,0,0);let id=+d;while(await get('nights',id))id+=60000;
+  const every=30000,w=480,h=360,tot=840,cv=new OffscreenCanvas(w,h),c=cv.getContext('2d');let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+  const plan=[[0,'back'],[90,'left'],[260,'back'],[370,'right'],[560,'back'],[640,'left'],[800,'back']],rows=[],pics=[];let dip=0;
+  for(let n=0;n<tot;n++){const pi=plan.findLastIndex(p=>p[0]<=n),p=plan[pi][1],turn=n-plan[pi][0]<2,ang=p=='back'?0:p=='left'?75:-75,hy=Math.round(ang+rnd()*16-8),o2=[];
+    for(let s=0;s<every;s+=4000){if(dip<=0&&rnd()<(p=='back'?.035:.006))dip=10;const low=dip>0?Math.round(Math.sin((10-dip)/10*3.14)*(p=='back'?8:5)):0;dip--;o2.push([id+n*every+s,Math.round(95.5+rnd())-low,Math.round(57+rnd()*4+low),0])}
+    const mx=turn?20+rnd()*20:rnd()<.05?8:rnd();
+    rows.push({sid:id,n,t:id+n*every,mv:+(mx/3).toFixed(2),mx:+mx.toFixed(2),hp:p,bp:p,hy,by:hy,cf:.9,cam:true,o2});
+    const g=c.createLinearGradient(0,0,0,h);g.addColorStop(0,'#3c3c3c');g.addColorStop(1,'#1c1c1c');c.fillStyle=g;c.fillRect(0,0,w,h);
+    c.fillStyle='#8d8d8d';c.beginPath();c.roundRect(130,30,220,110,30);c.fill();const o=hy/75*22;
+    c.fillStyle='#c9c9c9';c.beginPath();c.ellipse(240,100,36,46,0,0,7);c.fill();c.fillStyle='#555';c.beginPath();c.ellipse(240-o*.5,76,37,26,0,0,7);c.fill();
+    c.fillStyle='#e6e6e6';c.beginPath();c.ellipse(240+o*1.6,106,7,10,0,0,7);c.fill();
+    c.fillStyle='#6a6a6a';c.beginPath();c.roundRect(150+o,150,180,240,50);c.fill();
+    pics.push(await cv.convertToBlob({type:'image/jpeg',quality:.5}))}
+  await tx(['nights','rows','frames'],'readwrite',t=>{t.objectStore('nights').put({id,every,w,h,sample:true});rows.forEach((r,i)=>{t.objectStore('rows').put(r);t.objectStore('frames').put(pics[i],[id,i])})});
+  $('sample').disabled=false;await listNights();openNight(id);
+};
+listNights().catch(e=>$('nights').textContent='This browser is blocking storage ('+e+'), so nights can\'t be saved. Private tabs can do this.');
+if(location.hash=='#test')window.T={yaws,classify,parseO2,findDrops,ringBytes,ASKC,sFrame,sHello,salted,crc8x:crc8,crc8,csv,state:()=>({N,rec,pose,poseErr})};
+</script>
+</body>
+</html>
