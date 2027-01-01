@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sleep cam check</title>
+<style>
+*{box-sizing:border-box;min-width:0}body{margin:0;background:#111;color:#efefef;font:16px/1.5 system-ui,sans-serif;color-scheme:dark}
+main{max-width:640px;margin:auto;padding:16px}h1{font-size:28px;line-height:1.1;margin:8px 0}h2{font-size:20px;margin:0 0 8px}
+section{background:#191919;border-radius:14px;padding:16px;margin:14px 0}p{margin:6px 0}.dim{color:#a6a6a6;font-size:14px}a{color:#7db7f5}
+button{font:inherit;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid #2370cd;background:#2370cd;color:#fff;font-weight:600}
+button:disabled{opacity:.45}button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.big{font-size:30px;font-weight:600}progress{width:100%}video{width:100%;border-radius:10px;background:#000}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:#0b0b0b;padding:12px;border-radius:10px;user-select:all}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Sleep cam check</h1>
+<p class="dim">Finds out what your ring and camera can really do on this phone. Nothing is uploaded, and nothing on the ring is changed. <a href="./">Back to Sleep cam</a></p>
+<section><h2>1. O2 ring</h2>
+<p class="dim">Put the ring on, turn its screen on, and close ViHealth first. Takes about a minute.</p>
+<button id="ring">Test the ring</button><p id="rMsg" role="status"></p><p class="big" id="rNow"></p><progress id="bar" max="60" value="0" hidden></progress></section>
+<section><h2>2. USB camera</h2><p class="dim">Plug the camera in first.</p>
+<button id="cam">Test the camera</button><p id="cMsg" role="status"></p><video id="vid" playsinline muted hidden></video></section>
+<section><h2>3. Report</h2><p class="dim">Paste this into the chat with Claude. It leaves out the ring's serial number, but it does include a minute of your readings.</p>
+<button id="copy">Copy report</button><span id="done" role="status"></span><pre id="out"></pre></section>
+</main>
+<script type="module">
+const $=i=>document.getElementById(i),sleep=ms=>new Promise(r=>setTimeout(r,ms)),pad=n=>String(n).padStart(2,'0'),hex=a=>[...a].map(v=>v.toString(16).padStart(2,'0')).join(' ');
+const when=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const rep={phone:[],ring:['not tested'],camera:['not tested']};
+const show=()=>$('out').textContent=`SLEEP CAM CHECK ${when(new Date())}\n\nPHONE\n${rep.phone.join('\n')}\n\nRING\n${rep.ring.join('\n')}\n\nCAMERA\n${rep.camera.join('\n')}`;
+(async()=>{const h=await navigator.userAgentData?.getHighEntropyValues?.(['model','platformVersion','fullVersionList']).catch(()=>null);
+  rep.phone=[`model: ${h?.model||'not given'}, ${h?.platform||''} ${h?.platformVersion||''}`,`browser: ${h?.fullVersionList?.map(b=>b.brand+' '+b.version).join(', ')||navigator.userAgent}`,
+    `bluetooth: ${navigator.bluetooth?await navigator.bluetooth.getAvailability?.().catch(()=>'?')??'?':'not supported'}, stay awake: ${'wakeLock' in navigator?'yes':'no'}, reconnect without asking: ${navigator.bluetooth?.getDevices?'yes':'no'}`];show()})();
+show();
+
+/* ---- ring. Only ever sends these read-only requests. ---- */
+const OLD='14839ac4-7d7e-415c-9a42-167340cf2339',ORX='0734594a-a8e7-4b1a-a6b1-cd5243059a57',OTX='8b00ace7-eb0b-49b0-bbe9-9aee0a26e1a3',S=n=>`e8fb000${n}-a14b-98f9-831b-4e2941d01248`;
+const READ={old:[0x14,0x17],s:[0xFF,0x10,0x04,0xE1,0xF1]};
+const SALT=[0xc2,0xa7,0xcf,0x50,0xda,0xfe,0xd8,0x85,0xa8,0xf8,0xf7,0xea,0xc4,0x43,0x35,0xf3],salted=d=>Uint8Array.from(d,(x,i)=>x^SALT[i%16]);
+function crc8(b){let c=0;for(const x of b){c^=x;for(let i=0;i<8;i++)c=c&128?(c<<1^7)&255:c<<1&255}return c}
+async function link(dev){
+  const g=await dev.gatt.connect();let s=await g.getPrimaryService(S(1)).catch(()=>null);const kind=s?'s':'old';if(!s)s=await g.getPrimaryService(OLD);
+  const w=await s.getCharacteristic(kind=='s'?S(2):OTX),rx=await s.getCharacteristic(kind=='s'?S(3):ORX),lead=kind=='s'?0xA5:0x55;
+  let buf=[],wait=null,seq=0,key=null,ecb=null;
+  rx.oncharacteristicvaluechanged=e=>{const v=e.target.value;buf.push(...new Uint8Array(v.buffer,v.byteOffset,v.byteLength));
+    for(;;){while(buf.length&&!(buf[0]==lead&&(buf.length<3||(buf[1]^buf[2])==255)))buf.shift();
+      if(buf.length<8)return;const n=8+(buf[5]|buf[6]<<8);if(n>8200){buf.shift();continue}if(buf.length<n)return;
+      if(crc8(buf.slice(0,n-1))!=buf[n-1]){buf.shift();continue}
+      const f=buf.splice(0,n);if(wait&&(kind=='old'||wait.cmd==f[1]))wait.ok(f)}};
+  await rx.startNotifications();
+  const ask=(cmd,body=[],ms=4000)=>new Promise((ok,no)=>{
+    if(!READ[kind].includes(cmd))return no(Error('not a read-only request'));
+    if(key&&body.length)body=[...ecb(key).encrypt(Uint8Array.from(body))];
+    const t=setTimeout(()=>{wait=null;buf=[];no(Error('no answer'))},ms);
+    wait={cmd,ok:f=>{clearTimeout(t);wait=null;const d=Uint8Array.from(f.slice(7,-1));
+      if(kind=='s'?f[3]!=1:f[1]!=0)return no(Error('refused, code '+(kind=='s'?f[3]:f[1])));
+      try{ok(key&&d.length&&d.length%16==0?ecb(key).decrypt(d):d)}catch(e){no(e)}}};
+    const q=[kind=='s'?0xA5:0xAA,cmd,~cmd&255,0,kind=='s'?(seq=seq%254+1):0,body.length&255,body.length>>8,...body],p=new Uint8Array([...q,crc8(q)]);
+    (async()=>{for(let i=0;i<p.length;i+=20){const c=p.slice(i,i+20);await(w.properties.writeWithoutResponse?w.writeValueWithoutResponse(c):w.writeValueWithResponse(c))}})().catch(e=>{clearTimeout(t);wait=null;no(e)})});
+  if(kind=='s'){const t=[];for(let i=0;i<8;i++)t.push(SALT[i*2]);t.push(48,48,48,48);const u=Math.floor(Date.now()/1000);for(let i=0;i<4;i++)t.push(Math.floor(u/2**(8*i))&255);
+    const hi=await ask(0xFF,[...salted(t)],1500).catch(()=>null),k=hi?.length>=20?salted(hi):null;
+    if(k&&k[0]==1&&k[1]==16){ecb=(await import('https://cdn.jsdelivr.net/npm/@noble/ciphers@2.2.0/aes.js/+esm')).ecb;key=k.slice(4,20)}
+    await ask(0x10,[0]).catch(()=>{})}
+  return{kind,ask,locked:!!key,g};
+}
+const nights=l=>l.length?`${l.length} saved recordings on the ring, newest ${l.slice().sort().at(-1)}`:'no saved recordings listed';
+async function info(r){
+  if(r.kind=='old'){const t=new TextDecoder().decode(await r.ask(0x14)),j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1).replace(/[\u0000-\u001f]/g,''));
+    const m=String(j.CurTIME||'').match(/(\d+)-(\d+)-(\d+)\D+(\d+):(\d+):(\d+)/),off=m?Math.round((new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])-Date.now())/1000):null;
+    return[`model ${j.Model??'?'}, software ${j.SoftwareVer??'?'}, hardware ${j.HardwareVer??'?'}, battery ${j.CurBAT??'?'}`,off==null?'ring clock not given':`ring clock is ${off} s from the phone`,nights(String(j.FileList||'').replace(/[[\]\s]/g,'').split(',').filter(Boolean)),'fields offered: '+Object.keys(j).join(', ')]}
+  const d=await r.ask(0xE1),off=Math.round((new Date(d[24]|d[25]<<8,d[26]-1,d[27],d[28],d[29],d[30])-Date.now())/1000);
+  const o=[`software ${[d[4],d[3],d[2],d[1]].join('.')}, hardware ${String.fromCharCode(d[0])}`,`ring clock is ${off} s from the phone`];
+  try{const f=await r.ask(0xF1),l=[];for(let i=0;i<f[0]&&17+16*i<=f.length;i++)l.push(new TextDecoder().decode(f.slice(1+16*i,17+16*i)).replace(/\0/g,'').trim());o.push(nights(l.filter(Boolean)))}catch(e){o.push('saved recordings: '+e.message)}
+  return o}
+$('ring').onclick=async()=>{
+  const say=t=>$('rMsg').textContent=t,o=rep.ring=[];let dev,drops=0,lock;
+  if(!navigator.bluetooth){o.push('browser has no Bluetooth');show();return say('This browser can\'t use Bluetooth. Open this page in Chrome itself.')}
+  $('ring').disabled=true;
+  try{
+    dev=await navigator.bluetooth.requestDevice({filters:[{services:[OLD]},{services:[S(1)]},...['O2','S8-AW','T8520','Checkme','SleepU','WearO2','KidsO2','Oxy'].map(namePrefix=>({namePrefix}))],optionalServices:[OLD,S(1)]});
+    lock=await navigator.wakeLock?.request('screen').catch(()=>null);
+    dev.ongattserverdisconnected=()=>drops++;say('Connecting…');const t0=Date.now();let r=await link(dev);
+    o.push(`name: ${(dev.name||'?').replace(/\d{3,}/g,'…')}`,`type: ${r.kind=='s'?'O2Ring S (newer)':'O2Ring (first generation)'}${r.locked?', encrypted':''}`,`connected in ${((Date.now()-t0)/1000).toFixed(1)} s`);
+    say('Connected. Reading ring details…');try{o.push(...await info(r))}catch(e){o.push('details: '+e.message)}show();
+    say('Reading live for one minute. Move your hand about halfway through.');$('bar').hidden=false;
+    const got=[],raw=[];let miss=0;const start=Date.now();
+    while(Date.now()-start<60000){const at=Date.now();
+      try{if(!r.g.connected){say('Connection dropped. Reconnecting…');r=await link(dev);say('Reconnected. Still reading.')}
+        const d=await r.ask(r.kind=='s'?0x04:0x17),x=r.kind=='s'?{s:d[6],h:d[8]|d[9]<<8,m:d[11],b:d[13]}:{s:d[0],h:d[1]|d[2]<<8,m:d[9],b:d[7]};
+        if(raw.length<3||got.length==15)raw.push(hex(d.slice(0,20)));
+        x.ok=x.s>=40&&x.s<=100;if(!(x.h>19&&x.h<255))x.h=null;got.push(x);$('rNow').textContent=x.ok?`SpO2 ${x.s}%  Pulse ${x.h??'–'}`:'Waiting for a reading…'
+      }catch(e){miss++}
+      $('bar').value=(Date.now()-start)/1000;await sleep(Math.max(0,2000-(Date.now()-at)))}
+    const good=got.filter(x=>x.ok),rng=(k)=>{const v=good.map(x=>x[k]).filter(v=>v!=null);return v.length?Math.min(...v)+'–'+Math.max(...v):'none'};
+    o.push(`live minute: ${got.length} answers, ${good.length} with a reading, ${miss} missed, ${drops} dropouts`,`SpO2 ${rng('s')}, pulse ${rng('h')}, motion ${rng('m')}, battery ${got.at(-1)?.b??'?'}%`,'raw: '+raw.join(' | '));
+    say(good.length?'Ring works. Copy the report below.':'Connected, but no readings came through. Check the ring is snug, then try again.');
+  }catch(e){o.push('failed: '+e.name+' '+e.message);say(e.name=='NotFoundError'?'No ring chosen, or none found. Wake the ring\'s screen, close ViHealth and try again.':'Did not work: '+e.message)}
+  if(dev){dev.ongattserverdisconnected=null;dev.gatt.disconnect()}lock?.release?.();$('ring').disabled=false;$('bar').hidden=true;show()};
+
+/* ---- camera ---- */
+$('cam').onclick=async()=>{
+  const o=rep.camera=[],stop=s=>s.getTracks().forEach(t=>t.stop());$('cam').disabled=true;
+  try{if(!navigator.mediaDevices)throw Error('needs an https address');
+    stop(await navigator.mediaDevices.getUserMedia({video:true}));
+    const l=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind=='videoinput'),android=/Android/i.test(navigator.userAgent),usb=l.filter(d=>!/facing (front|back)/i.test(d.label));
+    o.push(...l.map(d=>'seen: '+(d.label||'unnamed')));
+    const pick=android?usb[0]:l[0];
+    if(pick){const s=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:pick.deviceId}}}),c=s.getVideoTracks()[0].getSettings();$('vid').hidden=false;$('vid').srcObject=s;await $('vid').play();o.push(`opened: ${pick.label}, ${c.width}×${c.height} at ${Math.round(c.frameRate||0)} fps`)}
+    else o.push('only built-in cameras: Chrome cannot see a USB camera');
+    $('cMsg').textContent=pick?(android?'USB camera works: ':'Opened: ')+pick.label:'Only the phone\'s own cameras are showing. Replug the USB camera and try once more.';
+  }catch(e){o.push('failed: '+e.name+' '+e.message);$('cMsg').textContent='Did not work: '+e.message}
+  $('cam').disabled=false;show()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('out').textContent);$('done').textContent=' Copied'}catch{$('done').textContent=' Press and hold the text to copy it'}};
+</script></body></html>
